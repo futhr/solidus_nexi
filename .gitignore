@@ -14,3 +14,4 @@ Gemfile.lock
 .env
 .env.*
 !/\.env.example
+/.claude/
