@@ -62,8 +62,8 @@ After approval:
 
 1. Confirm `main` is clean, synchronized with `origin/main`, and points at the reviewed release commit.
 2. Create one annotated `vVERSION` tag at that commit.
-3. Inspect the tag target and message locally.
-4. Push only the approved tag. Tag CI validates that its name matches the packaged version; it does not publish anything.
+3. Inspect the tag target and message locally. Confirm its version matches `lib/solidus_nexi/version.rb` and the inspected gem, and verify the complete CI matrix passed for that exact commit.
+4. Push only the approved tag. The current CI workflow runs on `main`, pull requests, and manual dispatch; it does not validate tags or publish packages.
 5. Publish the already inspected gem with an MFA-protected session, or use RubyGems Trusted Publishing after its GitHub environment has been configured with required reviewers.
 6. Verify the RubyGems checksum, metadata links, owners, MFA indicator, and installation in a clean Solidus application.
 7. Create matching GitHub release notes from `CHANGELOG.md`.
