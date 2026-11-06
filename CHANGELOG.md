@@ -28,6 +28,7 @@ Notable user-facing changes are recorded here. The current `solidus_nexi` rewrit
 
 ### Fixed
 
+- Keep the Rails 8.0 test bundle on patched JSON 2.x, whose options remain compatible with that Rails encoder.
 - Declare the pagination dependency still loaded by Solidus 4.8 core so the packaged engine boots without development gems.
 
 - Classify malformed HTTP responses as transport failures for retrievals and unknown outcomes for financial mutations.

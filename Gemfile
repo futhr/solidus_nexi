@@ -15,6 +15,8 @@ unless %w[7.2 8.0 8.1].include?(rails_series)
 end
 rails_minimum = {"7.2" => "7.2.4", "8.0" => "8.0.5.1", "8.1" => "8.1.4"}.fetch(rails_series)
 gem "rails", "~> #{rails_series}.0", ">= #{rails_minimum}"
+# Rails 8.0's encoder still passes quirks_mode, which JSON 3 rejects.
+gem "json", ">= 2.21.2", "< 3" if rails_series == "8.0"
 case ENV.fetch("DB", "sqlite")
 when "postgresql" then gem "pg", "~> 1.7", force_ruby_platform: true
 when "mysql" then gem "mysql2"
