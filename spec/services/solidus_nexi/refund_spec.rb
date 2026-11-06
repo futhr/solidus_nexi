@@ -72,6 +72,40 @@ RSpec.describe SolidusNexi::Refund, type: :model do
       .to eq(%w[refund:attempt:1 refund:attempt:2])
   end
 
+  %w[Pending Initiated].each do |state|
+    it "does not revive a failed refund from an older #{state} retrieval" do
+      refund = create(:refund, payment:, amount: 100, transaction_id: nil)
+      body = JSON.parse(Rails.root.join("../fixtures/nexi/payments/charged.json").read)
+      provider_payment = body.fetch("payment")
+      provider_payment.fetch("orderDetails")["reference"] = order.number
+      provider_payment["myReference"] = payment.number
+      provider_payment["refunds"] = [{"refundId" => "provider-refund-1", "state" => "Failed"}]
+      retrieval = SolidusNexi::Nexi::Result.new(body:, http_status: 200, provider_request_id: "retrieve-test")
+      client = instance_double(SolidusNexi::Nexi::Client, retrieve_payment: retrieval)
+      keys = []
+      allow(client).to receive(:refund) do |idempotency_key:, **|
+        keys << idempotency_key
+        SolidusNexi::Nexi::Result.new(
+          body: {"refundId" => "provider-refund-#{keys.size}"}, http_status: 201, provider_request_id: "refund-test"
+        )
+      end
+      SolidusNexi.configuration.client_factory = ->(_payment_method) { client }
+
+      described_class.new(payment:, refund:, amount_minor: 10_000).call
+      operation = SolidusNexi::Operation.find_by!(payment:, kind: "refund")
+      SolidusNexi::ReconcilePayment.new(source:).call
+      provider_payment.fetch("refunds").first["state"] = state
+      SolidusNexi::ReconcilePayment.new(source:).call
+
+      expect(operation.reload.status).to eq("rejected")
+      retry_refund = build(:refund, payment:, amount: 100, transaction_id: nil)
+      result = described_class.new(payment:, refund: retry_refund, amount_minor: 10_000).call
+      expect(result.authorization).to eq("provider-refund-2")
+      expect(keys.size).to eq(2)
+      expect(keys.uniq.size).to eq(2)
+    end
+  end
+
   it "rejects a partial refund before network dispatch" do
     refund = create(:refund, payment:, amount: 50)
     SolidusNexi.configuration.client_factory = ->(*) { raise "must not build a client" }
@@ -80,6 +114,40 @@ RSpec.describe SolidusNexi::Refund, type: :model do
 
     expect { service.call }.to raise_error(SolidusNexi::Nexi::ValidationError, /partial refund/)
     expect(SolidusNexi::Operation.where(payment:)).to be_empty
+  end
+
+  it "recovers a lost refund identity through the same persisted idempotency key" do
+    refund = create(:refund, payment:, amount: 100, transaction_id: nil)
+    body = JSON.parse(Rails.root.join("../fixtures/nexi/payments/refunded.json").read)
+    body.fetch("payment").fetch("orderDetails")["reference"] = order.number
+    body.fetch("payment")["myReference"] = payment.number
+    retrieval = SolidusNexi::Nexi::Result.new(body:, http_status: 200, provider_request_id: "retrieve-test")
+    client = instance_double(SolidusNexi::Nexi::Client, retrieve_payment: retrieval)
+    keys = []
+    allow(client).to receive(:refund) do |idempotency_key:, **|
+      keys << idempotency_key
+      raise SolidusNexi::Nexi::TimeoutUnknownOutcome, "response lost" if keys.one?
+
+      SolidusNexi::Nexi::Result.new(
+        body: {"refundId" => "60e208b88b94403bb9ced1cca661db99"},
+        http_status: 201, provider_request_id: "refund-test"
+      )
+    end
+    SolidusNexi.configuration.client_factory = ->(_payment_method) { client }
+
+    expect { described_class.new(payment:, refund:, amount_minor: 10_000).call }
+      .to raise_error(SolidusNexi::Nexi::ReconciliationRequired)
+    operation = SolidusNexi::Operation.find_by!(payment:, kind: "refund")
+    SolidusNexi::ReconcilePayment.new(source:).call
+    expect(operation.reload).to have_attributes(status: "unknown", provider_refund_id: nil)
+
+    described_class.new(payment:, refund:, amount_minor: 10_000).call
+    SolidusNexi::ReconcilePayment.new(source:).call
+
+    expect(keys).to eq([operation.idempotency_key, operation.idempotency_key])
+    expect(operation.reload.status).to eq("reconciled")
+    expect(refund.reload.transaction_id).to eq("60e208b88b94403bb9ced1cca661db99")
+    expect(payment.refunds.count).to eq(1)
   end
 
   it "retrieves and persists a missing charge ID before refunding" do

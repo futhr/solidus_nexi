@@ -51,6 +51,8 @@ module SolidusNexi
 
     def reconcile(operation)
       refund_id = provider_refund_id(operation)
+      return Result.new(status: :unknown, provider_refund_id: nil) unless refund_id
+
       state = @snapshot.refund_state_for(refund_id)
 
       if operation.status == "rejected" && operation.provider_code == "refund_failed"
@@ -76,9 +78,8 @@ module SolidusNexi
 
     def provider_refund_id(operation)
       return operation.provider_refund_id if operation.provider_refund_id.present?
-      return @event_refund_id if @event_refund_id.present?
 
-      @snapshot.completed_refund_id || @snapshot.refund_id
+      refund_from_reference(operation)&.transaction_id.presence
     end
 
     def completed?(operation, refund_id, state)
@@ -91,7 +92,7 @@ module SolidusNexi
       return FAILED_STATES.include?(state) if state.present?
 
       @event_name == "payment.refund.failed" &&
-        @event_refund_id.present? && @event_refund_id == refund_id
+        @event_refund_id.present? && @event_refund_id == refund_id && @snapshot.refund_present?(refund_id)
     end
 
     def reconcile_completed!(operation, refund_id)
@@ -146,8 +147,18 @@ module SolidusNexi
 
     def local_refund(operation, refund_id)
       by_transaction = @payment.refunds.find_by(transaction_id: refund_id)
-      return by_transaction if by_transaction
+      by_reference = refund_from_reference(operation)
+      if by_reference && by_reference.transaction_id.present? && by_reference.transaction_id != refund_id
+        raise Nexi::ConflictError, "Nexi operation does not match the local refund transaction"
+      end
+      if by_reference && by_transaction && by_reference != by_transaction
+        raise Nexi::ConflictError, "Nexi operation identifies a different local refund"
+      end
 
+      by_reference || by_transaction
+    end
+
+    def refund_from_reference(operation)
       refund_id_from_reference = operation.logical_reference.delete_prefix("refund:")
       return unless /\A[1-9][0-9]*\z/.match?(refund_id_from_reference)
 

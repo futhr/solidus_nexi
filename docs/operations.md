@@ -36,7 +36,9 @@ The operation states are `pending`, `dispatched`, `accepted`, `succeeded`, `reje
 
 The adapter deliberately generates no hidden client retries for mutations. A timeout or server error after dispatch is preserved as an uncertain outcome instead of being reported as a clean failure.
 
-Nexi refund initiation is asynchronous. While it is pending, the payment remains completed and the source remains flagged for reconciliation. Completion retains one Solidus refund with the provider refund ID. A retrieved failed, cancelled, or expired refund removes only the matching local refund. When retrieval omits the state, an exact `payment.refund.failed` event can identify the failed attempt. Removing the refund restores `credit_allowed`, marks a linked reimbursement errored, recalculates the order, and preserves the rejected operation as the audit record.
+Nexi refund initiation is asynchronous. While it is pending, the payment remains completed and the source remains flagged for reconciliation. Completion retains one Solidus refund with the provider refund ID. A retrieved failed, cancelled, or expired refund removes only the matching local refund. When the exact retrieved refund object exists but omits its state, a matching `payment.refund.failed` event can settle an already identified attempt. Removing the refund restores `credit_allowed`, marks a linked reimbursement errored, recalculates the order, and preserves the rejected operation as the audit record.
+
+An unknown refund without a provider refund ID stays uncertain. Callback IDs, refund list order, and cumulative totals cannot identify which local attempt created a refund. Retry the same logical operation with its persisted idempotency key to recover its own response, or investigate it with Nexi. Retrieved aggregate refunded money can update the financial record while the operation remains unresolved; an unrelated failed attempt must not release its refundable value.
 
 ## Webhook behavior
 

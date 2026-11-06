@@ -51,6 +51,10 @@ module SolidusNexi
         refund && refund_state(refund)
       end
 
+      def refund_present?(refund_id)
+        !refund_by_id(refund_id).nil?
+      end
+
       def refund_id_with_state(*states)
         expected_states = states.map { |state| state.to_s.downcase }
         refund = refunds.reverse.find { |candidate| expected_states.include?(refund_state(candidate)) }

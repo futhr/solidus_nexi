@@ -21,6 +21,17 @@ RSpec.describe SolidusNexi::Nexi::PaymentSnapshot do
     expect(snapshot.refund_id_with_state("failed")).to eq("60e208b88b94403bb9ced1cca661db99")
   end
 
+  it "distinguishes an omitted refund state from an absent refund object" do
+    body = JSON.parse(fixture("nexi/payments/charged.json"))
+    body.fetch("payment")["refunds"] = [{"refundId" => "present-refund"}]
+    snapshot = described_class.new(body)
+
+    expect(snapshot.refund_present?("present-refund")).to be(true)
+    expect(snapshot.refund_state_for("present-refund")).to be_nil
+    expect(snapshot.refund_present?("absent-refund")).to be(false)
+    expect(snapshot.refund_present?("invalid/refund")).to be(false)
+  end
+
   it "rejects a response for a different payment" do
     body = JSON.parse(fixture("nexi/payments/charged.json"))
 

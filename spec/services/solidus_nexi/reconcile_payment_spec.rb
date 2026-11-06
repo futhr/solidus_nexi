@@ -256,7 +256,7 @@ RSpec.describe SolidusNexi::ReconcilePayment, type: :model do
     )
   end
 
-  it "creates one authoritative refund and reconciles its local operation" do
+  it "reconciles aggregate refunded money without inventing an unknown operation's identity" do
     source = SolidusNexi::PaymentSource.create!(payment_method:, currency: "SEK", provider_payment_id:)
     payment = create(:payment, order:, payment_method:, source:, amount: 100, state: "completed")
     refund = create(:refund, payment:, amount: 100, transaction_id: nil)
@@ -274,16 +274,15 @@ RSpec.describe SolidusNexi::ReconcilePayment, type: :model do
 
     2.times { described_class.new(source:).call }
 
-    expect(refund.reload.transaction_id).to eq("60e208b88b94403bb9ced1cca661db99")
+    expect(refund.reload.transaction_id).to be_nil
     expect(operation.reload).to have_attributes(
-      status: "reconciled",
-      provider_refund_id: "60e208b88b94403bb9ced1cca661db99"
+      status: "unknown", provider_refund_id: nil, reconciliation_required: true
     )
     expect(payment.refunds.count).to eq(1)
     expect(source.reload).to have_attributes(
-      provider_status: "refunded",
+      provider_status: "refund_outcome_unknown",
       refunded_amount_minor: 10_000,
-      reconciliation_required: false
+      reconciliation_required: true
     )
   end
 
@@ -465,6 +464,123 @@ RSpec.describe SolidusNexi::ReconcilePayment, type: :model do
 
     expect(source.reload).to have_attributes(provider_status: "refund_pending", reconciliation_required: true)
     expect(refund.reload).to be_persisted
+  end
+
+  [["payment.refund.failed", false], ["payment.refund.failed", true], [nil, false], [nil, true]].each do |event_name, reverse|
+    it "keeps an unknown refund separate from earlier failure (event #{event_name.inspect}, reverse #{reverse})" do
+      source = SolidusNexi::PaymentSource.create!(payment_method:, currency: "SEK", provider_payment_id:)
+      payment = create(:payment, order:, payment_method:, source:, amount: 100, state: "completed")
+      old_refund = create(:refund, payment:, amount: 100, transaction_id: "failed-refund")
+      old_operation = accepted_refund_operation(payment, old_refund)
+      old_operation.update!(provider_refund_id: "failed-refund")
+      old_operation.mark_rejected!(SolidusNexi::Nexi::Error.new("failed", provider_code: "refund_failed"))
+      old_refund.destroy!
+      refund = create(:refund, payment:, amount: 100, transaction_id: nil)
+      operation = accepted_refund_operation(payment, refund)
+      operation.update!(status: "unknown", provider_refund_id: nil)
+      refunds = [
+        {"refundId" => "failed-refund", "state" => "Failed"},
+        {"refundId" => "pending-refund", "state" => "Pending"}
+      ]
+      use_provider_fixture("nexi/payments/charged.json", order:, refunds: reverse ? refunds.reverse : refunds)
+
+      2.times do
+        described_class.new(source:, event_name:, event_refund_id: event_name && "failed-refund").call
+      end
+
+      expect(operation.reload).to have_attributes(status: "unknown", provider_refund_id: nil, reconciliation_required: true)
+      expect(refund.reload).to have_attributes(transaction_id: nil, amount: BigDecimal("100"))
+      expect(payment.reload.credit_allowed).to eq(0)
+      expect(source.reload.reconciliation_required).to be(true)
+      expect(SolidusNexi::Operation.where(payment:, kind: "refund").count).to eq(2)
+    end
+  end
+
+  it "does not bind or delete an unknown refund from an identifier absent from retrieval" do
+    source = SolidusNexi::PaymentSource.create!(payment_method:, currency: "SEK", provider_payment_id:)
+    payment = create(:payment, order:, payment_method:, source:, amount: 100, state: "completed")
+    refund = create(:refund, payment:, amount: 100, transaction_id: nil)
+    operation = accepted_refund_operation(payment, refund)
+    operation.update!(status: "unknown", provider_refund_id: nil)
+    use_provider_fixture("nexi/payments/charged.json", order:, refunds: [])
+
+    described_class.new(source:, event_name: "payment.refund.failed", event_refund_id: "absent-refund").call
+
+    expect(operation.reload).to have_attributes(status: "unknown", provider_refund_id: nil)
+    expect(refund.reload).to be_persisted
+    expect(source.reload.reconciliation_required).to be(true)
+  end
+
+  it "keeps an unsaved unknown refund attempt bound to its original retry identity" do
+    source = SolidusNexi::PaymentSource.create!(payment_method:, currency: "SEK", provider_payment_id:)
+    payment = create(:payment, order:, payment_method:, source:, amount: 100, state: "completed")
+    operation = SolidusNexi::Operation.create_or_find_intent!(
+      payment:, kind: :refund, logical_reference: "refund:attempt:1", amount_minor: 10_000,
+      currency: "SEK", request_fingerprint: "f" * 64, idempotency_key: "original-refund-key"
+    )
+    operation.update!(status: "unknown", reconciliation_required: true)
+    use_provider_fixture("nexi/payments/charged.json", order:,
+      refunds: [{"refundId" => "unrelated-refund", "state" => "Failed"}])
+
+    described_class.new(source:, event_name: "payment.refund.failed", event_refund_id: "unrelated-refund").call
+
+    expect(operation.reload).to have_attributes(
+      status: "unknown", provider_refund_id: nil, idempotency_key: "original-refund-key"
+    )
+    expect(source.reload.reconciliation_required).to be(true)
+  end
+
+  [false, true].each do |present|
+    it "requires an existing retrieved object for callback-only refund failure (present #{present})" do
+      source = SolidusNexi::PaymentSource.create!(payment_method:, currency: "SEK", provider_payment_id:)
+      payment = create(:payment, order:, payment_method:, source:, amount: 100, state: "completed")
+      refund = create(:refund, payment:, amount: 100, transaction_id: "bound-refund")
+      operation = accepted_refund_operation(payment, refund)
+      operation.update!(provider_refund_id: "bound-refund")
+      refunds = present ? [{"refundId" => "bound-refund"}] : []
+      use_provider_fixture("nexi/payments/charged.json", order:, refunds:)
+
+      described_class.new(source:, event_name: "payment.refund.failed", event_refund_id: "bound-refund").call
+
+      if present
+        expect(operation.reload.status).to eq("rejected")
+        expect(Spree::Refund.where(id: refund.id)).to be_empty
+      else
+        expect(operation.reload.status).to eq("accepted")
+        expect(refund.reload).to be_persisted
+        expect(source.reload.reconciliation_required).to be(true)
+      end
+    end
+  end
+
+  it "recovers an operation from the transaction ID already bound to its own local refund" do
+    source = SolidusNexi::PaymentSource.create!(payment_method:, currency: "SEK", provider_payment_id:)
+    payment = create(:payment, order:, payment_method:, source:, amount: 100, state: "completed")
+    refund = create(:refund, payment:, amount: 100, transaction_id: "bound-refund")
+    operation = accepted_refund_operation(payment, refund)
+    operation.update!(status: "unknown", provider_refund_id: nil)
+    use_provider_fixture("nexi/payments/charged.json", order:,
+      refunds: [{"refundId" => "bound-refund", "state" => "Pending"}])
+
+    described_class.new(source:, event_name: "payment.refund.failed", event_refund_id: "unrelated-refund").call
+
+    expect(operation.reload).to have_attributes(status: "accepted", provider_refund_id: "bound-refund")
+    expect(refund.reload).to be_persisted
+  end
+
+  it "preserves a local refund whose transaction ID conflicts with its operation" do
+    source = SolidusNexi::PaymentSource.create!(payment_method:, currency: "SEK", provider_payment_id:)
+    payment = create(:payment, order:, payment_method:, source:, amount: 100, state: "completed")
+    refund = create(:refund, payment:, amount: 100, transaction_id: "different-refund")
+    operation = accepted_refund_operation(payment, refund)
+    operation.update!(provider_refund_id: "failed-refund")
+    use_provider_fixture("nexi/payments/charged.json", order:,
+      refunds: [{"refundId" => "failed-refund", "state" => "Failed"}])
+
+    expect { described_class.new(source:).call }
+      .to raise_error(SolidusNexi::Nexi::ConflictError, /local refund/)
+    expect(refund.reload.transaction_id).to eq("different-refund")
+    expect(operation.reload.status).to eq("accepted")
   end
 
   it "recovers an operation left dispatched when its worker died" do

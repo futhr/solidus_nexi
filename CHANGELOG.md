@@ -55,6 +55,7 @@ Notable user-facing changes are recorded here. The current `solidus_nexi` rewrit
 ### Security
 
 - Keep unconfirmed failure callbacks nonterminal and block replacement of potentially live checkouts attached to failed or invalid local payments.
+- Keep unknown refund identities separate from earlier attempts and require exact local transaction ownership before removing a failed refund.
 - Store provider credentials as encrypted Solidus preferences and require a 32-byte preferences master key.
 - Authenticate callbacks before persistence and accept one previous webhook secret during rotation.
 - Bound provider responses and logs without retaining request bodies, webhook bodies, or cardholder data.
