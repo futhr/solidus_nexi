@@ -228,7 +228,7 @@ RSpec.describe SolidusNexi::ReconcilePayment, type: :model do
     expect(source.reload.provider_status).to eq("reserved")
   end
 
-  it "maps authoritative cancellation and provider failure into Solidus states" do
+  it "maps authoritative cancellation and retains uncertainty for a failure event" do
     cancelled_source = SolidusNexi::PaymentSource.create!(payment_method:, currency: "SEK", provider_payment_id:)
     cancelled_payment = create(:payment, order:, payment_method:, source: cancelled_source, amount: 100)
     use_provider_fixture("nexi/payments/cancelled.json", order:)
@@ -250,7 +250,10 @@ RSpec.describe SolidusNexi::ReconcilePayment, type: :model do
     )
 
     described_class.new(source: failed_source, event_name: "payment.reservation.failed").call
-    expect(failed_payment.reload).to be_failed
+    expect(failed_payment.reload).to be_checkout
+    expect(failed_source.reload).to have_attributes(
+      provider_status: "provider_failure_unconfirmed", reconciliation_required: true
+    )
   end
 
   it "creates one authoritative refund and reconciles its local operation" do
@@ -491,6 +494,34 @@ RSpec.describe SolidusNexi::ReconcilePayment, type: :model do
       .to raise_error(SolidusNexi::Nexi::ProviderUnavailableError, /older financial snapshot/)
     expect(source.reload).to have_attributes(charged_amount_minor: 10_000, provider_status: "charged")
     expect(payment.reload).to be_completed
+  end
+
+  it "does not erase a confirmed reservation with an older zero-total snapshot" do
+    source = SolidusNexi::PaymentSource.create!(
+      payment_method:, currency: "SEK", provider_payment_id:, reserved_amount_minor: 10_000
+    )
+    create(:payment, order:, payment_method:, source:, amount: 100, state: "failed")
+    use_provider_fixture("nexi/payments/reserved.json", order:, summary: {})
+
+    expect { described_class.new(source:).call }
+      .to raise_error(SolidusNexi::Nexi::ProviderUnavailableError, /older financial snapshot/)
+    expect(source.reload).to have_attributes(reserved_amount_minor: 10_000, last_reconciled_at: nil)
+  end
+
+  %w[charged cancelled].each do |kind|
+    it "allows a reservation to become a retrieved full #{kind} amount" do
+      source = SolidusNexi::PaymentSource.create!(
+        payment_method:, currency: "SEK", provider_payment_id:, reserved_amount_minor: 10_000
+      )
+      payment = create(:payment, order:, payment_method:, source:, amount: 100, state: "pending")
+      use_provider_fixture("nexi/payments/reserved.json", order:, summary: {"#{kind}Amount" => 10_000})
+
+      described_class.new(source:).call
+
+      expect(source.reload.reserved_amount_minor).to eq(0)
+      expected_state = (kind == "charged") ? "completed" : "void"
+      expect(payment.reload.state).to eq(expected_state)
+    end
   end
 
   private

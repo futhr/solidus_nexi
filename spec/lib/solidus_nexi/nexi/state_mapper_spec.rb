@@ -70,14 +70,16 @@ RSpec.describe SolidusNexi::Nexi::StateMapper do
     expect(empty.reason).to eq("provider_state_not_final")
   end
 
-  it "maps a provider failure only before any financial operation succeeded" do
-    result = mapper.map(
-      summary: {},
-      expected_amount_minor: 10_000,
-      event_name: "payment.reservation.failed"
-    )
+  SolidusNexi::Nexi::StateMapper::FAILURE_EVENTS.each do |event_name|
+    it "keeps #{event_name} nonterminal without retrieved financial evidence" do
+      [{}, {"reservedAmount" => 0}, {reservedAmount: 0}].each do |summary|
+        result = mapper.map(summary:, expected_amount_minor: 10_000, event_name:)
 
-    expect(result).to have_attributes(target_state: "failed", reconciliation_required: false)
+        expect(result).to have_attributes(
+          target_state: nil, reconciliation_required: true, reason: "provider_failure_unconfirmed"
+        )
+      end
+    end
   end
 
   it "rejects impossible, negative, and malformed summaries" do

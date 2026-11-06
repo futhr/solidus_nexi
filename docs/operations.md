@@ -8,6 +8,10 @@ Nexi's retrieved payment resource is the financial source of truth. A browser re
 
 The adapter keeps terminal state from moving backwards when an older webhook arrives late. It also creates missing capture or refund records idempotently when Nexi completed an action whose local response was lost.
 
+A failure event with no retrieved financial activity remains nonterminal and requires reconciliation. It does not prove that the hosted checkout is closed or safe to replace. A previously failed or invalid local payment with a potentially live hosted page also blocks replacement; retirement still requires the post-expiry safety margin and a later snapshot showing no financial activity.
+
+A recovered provider payment ID without a usable hosted URL or known expiry remains blocked for investigation. An older zero-total snapshot cannot erase a confirmed reservation; a retrieved charge or cancellation can account for its conversion.
+
 ## Local records
 
 Three extension-owned tables support operations:

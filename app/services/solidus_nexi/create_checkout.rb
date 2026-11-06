@@ -177,7 +177,7 @@ module SolidusNexi
     def current_payments
       @order.payments
         .where(payment_method: @payment_method, source_type: "SolidusNexi::PaymentSource")
-        .where(state: %w[checkout processing pending])
+        .where(state: %w[checkout processing pending failed invalid])
         .includes(:source)
         .order(created_at: :desc)
     end

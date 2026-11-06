@@ -43,6 +43,8 @@ Every new checkout has a `PaymentSource` and an `Operation`. The operation recor
 
 Nexi's 48-hour hosted-page lifetime is not proof that no payment occurred. Replacing an expired page requires a later verified snapshot with no financial activity. A dispatched create with no provider ID remains blocked for investigation. Only an old intent that was never dispatched can be abandoned automatically.
 
+A failure callback without retrieved financial evidence flags the checkout for reconciliation without making it terminal. Previously failed or invalid local payments remain in replacement checks while their hosted pages may still be usable.
+
 ## Mutations and recovery
 
 Charge and refund operations retain one idempotency key for each logical request. Retries must keep the same amount and provider identity. Create and cancellation requests have no provider idempotency key and are not replayed after an uncertain outcome.

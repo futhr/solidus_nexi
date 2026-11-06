@@ -66,6 +66,85 @@ RSpec.describe SolidusNexi::CreateCheckout, type: :model do
     expect(client).to have_received(:create_payment).once
   end
 
+  it "retains a live checkout after a failure event and accepts later retrieved reservation" do
+    client = instance_double(SolidusNexi::Nexi::Client, create_payment: created_response)
+    SolidusNexi.configuration.client_factory = ->(_payment_method) { client }
+    first = service.call
+    amount = SolidusNexi::Nexi::Money.to_minor(first.payment.amount, order.currency)
+    body = JSON.parse(Rails.root.join("../fixtures/nexi/payments/reserved.json").read)
+    body.fetch("payment").merge!(
+      "paymentId" => first.provider_payment_id,
+      "myReference" => first.payment.number,
+      "summary" => {},
+      "orderDetails" => {"amount" => amount, "currency" => order.currency,
+                         "reference" => SolidusNexi::OrderSerializer.order_reference(order.number)}
+    )
+    response = SolidusNexi::Nexi::Result.new(body:, http_status: 200, provider_request_id: "retrieve-test")
+    allow(client).to receive(:retrieve_payment).and_return(response)
+
+    SolidusNexi::ReconcilePayment.new(source: first.source, event_name: "payment.reservation.failed").call
+
+    expect(first.payment.reload).to be_checkout
+    expect(first.source.reload.reconciliation_required).to be(true)
+    expect(service.call).to have_attributes(payment: first.payment, reused: true)
+    expect(client).to have_received(:create_payment).once
+
+    body.fetch("payment")["summary"] = {"reservedAmount" => amount}
+    SolidusNexi::ReconcilePayment.new(source: first.source).call
+
+    expect(first.payment.reload).to be_pending
+    expect(first.source.reload.reconciliation_required).to be(false)
+  end
+
+  %w[failed invalid].each do |state|
+    it "blocks a previously #{state} payment's still-open hosted checkout" do
+      client = instance_double(SolidusNexi::Nexi::Client, create_payment: created_response)
+      SolidusNexi.configuration.client_factory = ->(_payment_method) { client }
+      first = service.call
+      first.payment.update!(state:)
+
+      expect { service.call }
+        .to raise_error(SolidusNexi::Nexi::ReconciliationRequired, /not safe to replace/)
+      expect(first.source.reload.reconciliation_required).to be(true)
+      expect(client).to have_received(:create_payment).once
+    end
+
+    it "requires a post-expiry snapshot before replacing a #{state} payment's checkout" do
+      client = instance_double(SolidusNexi::Nexi::Client, create_payment: created_response)
+      SolidusNexi.configuration.client_factory = ->(_payment_method) { client }
+      first = service.call
+      first.payment.update!(state:)
+      first.source.update!(checkout_expires_at: 6.minutes.ago)
+
+      expect { service.call }
+        .to raise_error(SolidusNexi::Nexi::ReconciliationRequired, /not safe to replace/)
+      expect(client).to have_received(:create_payment).once
+    end
+
+    it "retires a #{state} checkout only after verified financial inactivity and expiry" do
+      calls = 0
+      client = instance_double(SolidusNexi::Nexi::Client)
+      allow(client).to receive(:create_payment) do
+        calls += 1
+        response = created_response
+        response.body["paymentId"] = "provider-payment-#{calls}"
+        response
+      end
+      SolidusNexi.configuration.client_factory = ->(_payment_method) { client }
+      first = service.call
+      first.payment.update!(state:)
+      first.source.update!(checkout_expires_at: 6.minutes.ago, last_reconciled_at: Time.current)
+
+      second = service.call
+
+      expect(second.payment).not_to eq(first.payment)
+      expect(first.source.reload).to have_attributes(
+        hosted_payment_page_url: nil, provider_status: "checkout_expired", reconciliation_required: false
+      )
+      expect(client).to have_received(:create_payment).twice
+    end
+  end
+
   it "replaces a hosted checkout only after its provider lifetime and safety margin" do
     calls = 0
     client = instance_double(SolidusNexi::Nexi::Client)
@@ -216,6 +295,32 @@ RSpec.describe SolidusNexi::CreateCheckout, type: :model do
 
     operation.update!(dispatched_at: 6.minutes.ago)
     expect { service.call }.to raise_error(SolidusNexi::Nexi::ReconciliationRequired)
+  end
+
+  it "blocks replacement after recovering a provider identity without its hosted page" do
+    malformed = created_response
+    malformed.body["hostedPaymentPageUrl"] = "https://attacker.example/checkout"
+    client = instance_double(SolidusNexi::Nexi::Client, create_payment: malformed)
+    SolidusNexi.configuration.client_factory = ->(_payment_method) { client }
+    expect { service.call }.to raise_error(SolidusNexi::Nexi::ReconciliationRequired)
+    operation = SolidusNexi::Operation.find_by!(kind: "create")
+    payment = operation.payment
+    body = JSON.parse(Rails.root.join("../fixtures/nexi/payments/reserved.json").read)
+    body.fetch("payment").merge!(
+      "paymentId" => operation.provider_payment_id,
+      "myReference" => payment.number,
+      "summary" => {},
+      "orderDetails" => {"amount" => SolidusNexi::Nexi::Money.to_minor(payment.amount, order.currency),
+                         "currency" => order.currency,
+                         "reference" => SolidusNexi::OrderSerializer.order_reference(order.number)}
+    )
+    response = SolidusNexi::Nexi::Result.new(body:, http_status: 200, provider_request_id: "retrieve-test")
+    allow(client).to receive(:retrieve_payment).and_return(response)
+    SolidusNexi::ReconcilePayment.new(source: payment.source, provider_payment_id: operation.provider_payment_id).call
+
+    expect { service.call }
+      .to raise_error(SolidusNexi::Nexi::ReconciliationRequired, /not safe to replace/)
+    expect(client).to have_received(:create_payment).once
   end
 
   it "keeps an unknown create blocked even after the hosted page expires" do

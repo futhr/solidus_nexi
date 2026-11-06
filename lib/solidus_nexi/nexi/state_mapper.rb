@@ -76,7 +76,7 @@ module SolidusNexi
       end
 
       def failure_mapping(event_name)
-        mapping("failed", false, "provider_failure") if FAILURE_EVENTS.include?(event_name)
+        mapping(nil, true, "provider_failure_unconfirmed") if FAILURE_EVENTS.include?(event_name)
       end
 
       def mapping(target_state, reconciliation_required, reason)

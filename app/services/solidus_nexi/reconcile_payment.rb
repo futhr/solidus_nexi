@@ -52,7 +52,8 @@ module SolidusNexi
     def validate_snapshot_fresh!(amounts)
       @source.reload
       if amounts[:charged] < @source.charged_amount_minor || amounts[:refunded] < @source.refunded_amount_minor ||
-          amounts[:cancelled] < @source.cancelled_amount_minor
+          amounts[:cancelled] < @source.cancelled_amount_minor ||
+          amounts.values_at(:reserved, :charged, :cancelled).sum < @source.reserved_amount_minor
         raise Nexi::ProviderUnavailableError, "Nexi returned an older financial snapshot; retry reconciliation"
       end
     end
