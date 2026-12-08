@@ -17,7 +17,7 @@ This is an unreleased rewrite of `spree_dibs` under the `SolidusNexi` namespace.
 | Solidus | 4.8; 4.6 and 4.7 as secondary targets |
 | Rails | 7.2, 8.0, 8.1 |
 | Ruby | 3.2–4.0 |
-| Databases | SQLite, PostgreSQL 18.6, MySQL |
+| Databases | SQLite, PostgreSQL 18.7, MySQL |
 
 Development defaults to published Solidus 4.8 and Rails 8.1. Ruby 3.2 and Rails 7.2 remain compatibility targets. For a new store, use maintained releases; check the [Ruby branch status](https://www.ruby-lang.org/en/downloads/branches/) and [Rails maintenance policy](https://guides.rubyonrails.org/maintenance_policy.html).
 

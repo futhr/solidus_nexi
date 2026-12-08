@@ -31,7 +31,9 @@ Gem::Specification.new do |spec|
   spec.files = (files + %w[CHANGELOG.md CONTRIBUTING.md LICENSE.md README.md SECURITY.md]).sort
   spec.require_paths = ["lib"]
 
-  spec.add_dependency "solidus_core", ">= 4.6", "< 5"
+  # Keep the patched releases available in each supported Solidus series.
+  spec.add_dependency "solidus_core", ">= 4.6.6", "< 5",
+    "!= 4.7.0", "!= 4.7.1", "!= 4.7.2", "!= 4.7.3", "!= 4.8.0", "!= 4.8.1"
   spec.add_dependency "solidus_support", ">= 0.12", "< 1"
   spec.add_dependency "railties", ">= 7.2.3.2", "< 8.2"
   spec.add_dependency "net-http", "~> 0.10"
