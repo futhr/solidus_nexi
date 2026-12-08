@@ -48,5 +48,5 @@ Gem::Specification.new do |spec|
   spec.add_development_dependency "faraday-retry", "~> 2.4"
   spec.add_development_dependency "rubocop-rails", "~> 2.38"
   spec.add_development_dependency "simplecov-lcov", "~> 0.9"
-  spec.add_development_dependency "webmock", "~> 3.32"
+  spec.add_development_dependency "webmock", "~> 4.3"
 end
