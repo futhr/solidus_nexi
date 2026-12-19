@@ -1,10 +1,18 @@
+require:
+  - standard
+
 inherit_gem:
-  solidus_dev_support: lib/solidus_dev_support/rubocop/config.yml
+  standard: config/base.yml
 
 plugins:
   - rubocop-rails
 
 AllCops:
+  Exclude:
+    - spec/dummy/**/*
+    - sandbox/**/*
+    - vendor/**/*
+    - bin/*
   NewCops: enable
   TargetRubyVersion: 3.2
   TargetRailsVersion: 7.2

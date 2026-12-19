@@ -114,7 +114,7 @@ bundle exec rubocop
 bundle exec bundler-audit check --update
 ```
 
-The dependency audit has two documented development-only Puma exceptions listed in the [dependency review](docs/audit-2026-09-06.md#dependency-review). See the [release audit](docs/audit-2026-09-06.md) for verification results and outstanding release work.
+The development bundle uses Solidus core test helpers and Puma 8.1.2 or newer in the 8.x series. Bundler Audit runs without advisory exclusions.
 
 The normal suite never contacts Nexi. Provider tests are explicit and restricted to the TEST environment.
 

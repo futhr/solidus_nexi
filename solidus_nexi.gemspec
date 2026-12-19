@@ -42,7 +42,6 @@ Gem::Specification.new do |spec|
   # Solidus core loads sprockets/railtie even in stores without solidus_backend.
   spec.add_dependency "sprockets-rails", ">= 3.5.2", "< 4"
 
-  spec.add_development_dependency "solidus_dev_support", "~> 2.12"
   spec.add_development_dependency "bundler-audit", "~> 0.9"
   spec.add_development_dependency "dotenv", "~> 3.2"
   spec.add_development_dependency "faraday-retry", "~> 2.4"

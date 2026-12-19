@@ -41,7 +41,7 @@ ruby dev/verify_package.rb solidus_nexi-0.1.0.alpha.1.gem
 bundle exec ruby dev/smoke_package.rb solidus_nexi-*.gem
 ```
 
-The two Puma exceptions are documented in `../.bundler-audit.yml`. They affect the development helper and require opt-in PROXY protocol v1. Puma is not a runtime dependency of this gem. Remove the exceptions when the helper accepts a patched version. Run `bundle exec bundler-audit check --config /dev/null` to inspect the unfiltered result.
+The development bundle uses Solidus core test helpers and Puma 8.1.2 or newer in the 8.x series. Bundler Audit runs without advisory exclusions.
 
 Inspect the gem metadata and calculate the checksum without changing external state:
 
