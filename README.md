@@ -114,7 +114,7 @@ bundle exec rubocop
 bundle exec bundler-audit check --update
 ```
 
-The development bundle uses Solidus core test helpers and Puma 8.1.2 or newer in the 8.x series. Bundler Audit runs without advisory exclusions.
+The development bundle uses Solidus core test helpers and Puma 8.1.2 or newer in the 8.x series. Bundler Audit runs without advisory exclusions, and CI reports its findings as warnings.
 
 The normal suite never contacts Nexi. Provider tests are explicit and restricted to the TEST environment.
 
